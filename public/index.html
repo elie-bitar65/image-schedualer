@@ -292,6 +292,8 @@
             Black / White / Yellow
           </option>
 
+          <option value="BWRY">4-color Good Display (2-bit BWRY)</option>
+
           <option value="7COLOR">
             7-color generic indexed
           </option>
@@ -755,6 +757,16 @@ function settings() {
 function updateConditionalUI() {
 
   const m = $("mode").value;
+  const four = m === "BWRY";
+  if (four) {
+    $("bitOrder").value = "MSB";
+    $("packing").value = "horizontal";
+    $("dithering").value = "none";
+    $("invert").value = "false";
+  }
+  for (const id of ["bitOrder","packing","dithering","invert","threshold"]) {
+    $(id).disabled = four;
+  }
 
   $("accentSettings").style.display =
     (m === "BWR" || m === "BWY")
@@ -1608,7 +1620,36 @@ async function convertImage() {
   // 7 COLOR MODE
   // ==================================================
 
-  if (s.mode === "7COLOR") {
+  if (s.mode === "BWRY") {
+    if (s.width % 4 !== 0) {
+      $("status").textContent = "Four-color width must be divisible by 4.";
+      return null;
+    }
+    const colors = [[255,255,255],[255,255,0],[255,0,0],[0,0,0]];
+    const pk = new Uint8Array(s.width * s.height / 4);
+    const pixels = new Array(s.width * s.height);
+    for (let i = 0; i < pixels.length; i++) {
+      const a = D[i*4+3] / 255;
+      const rgb = [0,1,2].map(k => D[i*4+k]*a + 255*(1-a));
+      let best = 0, distance = Infinity;
+      colors.forEach((c,j) => {
+        const d = c.reduce((sum,v,k) => sum + (v-rgb[k])**2,0);
+        if (d < distance) { distance = d; best = j; }
+      });
+      pk[i >> 2] |= best << (6 - 2*(i & 3));
+      pixels[i] = colors[best];
+    }
+    preview(pixels,s.width,s.height,s.mode);
+    convertedPayload = {
+      image: b64(pk),
+      encoding: "base64",
+      format: "good-display-2bpp",
+      palette: ["white","yellow","red","black"],
+      byteLength: pk.length
+    };
+  }
+
+  else if (s.mode === "7COLOR") {
 
     const idx =
       new Uint8Array(
