@@ -458,6 +458,9 @@
           <option value="ordered">
             Ordered 4×4
           </option>
+          <option value="lab">Perceptual color (no dithering)</option>
+          <option value="stucki">Stucki (photo)</option>
+          <option value="jjn">Jarvis–Judice–Ninke (photo)</option>
 
         </select>
 
@@ -676,6 +679,63 @@
 </div>
 
 <script>
+// Good Display 2bpp: white=00, yellow=01, red=10, black=11.
+const BWRY_COLORS = [[255,255,255],[255,255,0],[255,0,0],[0,0,0]];
+const BWRY_KERNELS = {
+  floyd: { divisor: 16, taps: [[1,0,7],[-1,1,3],[0,1,5],[1,1,1]] },
+  stucki: { divisor: 42, taps: [[1,0,8],[2,0,4],[-2,1,2],[-1,1,4],[0,1,8],[1,1,4],[2,1,2],[-2,2,1],[-1,2,2],[0,2,4],[1,2,2],[2,2,1]] },
+  jjn: { divisor: 48, taps: [[1,0,7],[2,0,5],[-2,1,3],[-1,1,5],[0,1,7],[1,1,5],[2,1,3],[-2,2,1],[-1,2,3],[0,2,5],[1,2,3],[2,2,1]] }
+};
+function bwryLab(r,g,b) {
+  const lin = v => (v /= 255) <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+  r=lin(r); g=lin(g); b=lin(b);
+  const f = v => v > 216/24389 ? Math.cbrt(v) : (24389/27*v+16)/116;
+  const x=f((.4124564*r+.3575761*g+.1804375*b)/.95047);
+  const y=f(.2126729*r+.7151522*g+.072175*b);
+  const z=f((.0193339*r+.119192*g+.9503041*b)/1.08883);
+  return [116*y-16,500*(x-y),200*(y-z)];
+}
+function convertBWRY(data,w,h,method="none") {
+  if (!Number.isInteger(w) || w <= 0 || w%4 || !Number.isInteger(h) || h<=0 || data.length!==w*h*4) throw new Error("Invalid BWRY dimensions");
+  if (!["none","lab","floyd","stucki","jjn"].includes(method)) throw new Error("Unknown BWRY method");
+  const colors=BWRY_COLORS;
+  const palette=method==="none"?colors:colors.map(c=>bwryLab(...c));
+  const kernel=BWRY_KERNELS[method];
+  const packed=new Uint8Array(w*h/4), pixels=new Array(w*h);
+  const work=new Float32Array(w*h*3);
+  for(let i=0;i<w*h;i++) {
+    const a=data[i*4+3]/255;
+    const rgb=[0,1,2].map(k=>data[i*4+k]*a+255*(1-a));
+    work.set(method==="none"?rgb:bwryLab(...rgb),i*3);
+  }
+  for(let y=0;y<h;y++) {
+    const dir=kernel && y%2 ? -1:1;
+    for(let x=dir===1?0:w-1;x>=0 && x<w;x+=dir) {
+      const i=y*w+x, p=i*3;
+      let best=0, min=Infinity;
+      for(let j=0;j<4;j++) {
+        const c=palette[j];
+        const d=(work[p]-c[0])**2+(work[p+1]-c[1])**2+(work[p+2]-c[2])**2;
+        if(d<min){min=d;best=j;}
+      }
+      packed[i>>2]|=best<<(6-2*(i&3));
+      pixels[i]=colors[best];
+      if(kernel) {
+        // Bound accumulated errors for out-of-gamut colors (blue/green).
+        const error=palette[best].map((v,k)=>Math.max(-100,Math.min(100,work[p+k]-v)));
+        for(const [dx,dy,weight] of kernel.taps) {
+          const nx=x+dir*dx, ny=y+dy;
+          if(nx<0 || nx>=w || ny>=h) continue;
+          const q=(ny*w+nx)*3;
+          for(let k=0;k<3;k++) work[q+k]+=error[k]*weight/kernel.divisor;
+        }
+      }
+    }
+  }
+  return {packed,pixels};
+}
+</script>
+<script>
 
 // ======================================================
 // GLOBAL STATE
@@ -761,12 +821,19 @@ function updateConditionalUI() {
   if (four) {
     $("bitOrder").value = "MSB";
     $("packing").value = "horizontal";
-    $("dithering").value = "none";
     $("invert").value = "false";
   }
-  for (const id of ["bitOrder","packing","dithering","invert","threshold"]) {
+  for (const id of ["bitOrder","packing","invert","threshold"]) {
     $(id).disabled = four;
   }
+
+  const allowed = four
+    ? ["none", "lab", "floyd", "stucki", "jjn"]
+    : ["none", "floyd", "ordered"];
+  for (const option of $("dithering").options) {
+    option.hidden = option.disabled = !allowed.includes(option.value);
+  }
+  if (!allowed.includes($("dithering").value)) $("dithering").value = "none";
 
   $("accentSettings").style.display =
     (m === "BWR" || m === "BWY")
@@ -1625,20 +1692,7 @@ async function convertImage() {
       $("status").textContent = "Four-color width must be divisible by 4.";
       return null;
     }
-    const colors = [[255,255,255],[255,255,0],[255,0,0],[0,0,0]];
-    const pk = new Uint8Array(s.width * s.height / 4);
-    const pixels = new Array(s.width * s.height);
-    for (let i = 0; i < pixels.length; i++) {
-      const a = D[i*4+3] / 255;
-      const rgb = [0,1,2].map(k => D[i*4+k]*a + 255*(1-a));
-      let best = 0, distance = Infinity;
-      colors.forEach((c,j) => {
-        const d = c.reduce((sum,v,k) => sum + (v-rgb[k])**2,0);
-        if (d < distance) { distance = d; best = j; }
-      });
-      pk[i >> 2] |= best << (6 - 2*(i & 3));
-      pixels[i] = colors[best];
-    }
+    const { packed: pk, pixels } = convertBWRY(D, s.width, s.height, s.dithering);
     preview(pixels,s.width,s.height,s.mode);
     convertedPayload = {
       image: b64(pk),
@@ -2323,6 +2377,7 @@ async function loadExisting() {
 // START
 // ======================================================
 
+updateConditionalUI();
 loadExisting();
 
 </script>
