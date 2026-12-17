@@ -356,7 +356,7 @@
   </div>
   </section>
   <section id="view-settings" hidden>
-    <div class="card"><h2 id="profileSettingsTitle">EPD settings</h2><label for="profileName">Profile name</label><input id="profileName" maxlength="120"><p class="muted">Configure once. Display format is fixed after creation; create a new profile for another resolution or packing.</p>
+    <div class="card"><h2 id="profileSettingsTitle">EPD settings</h2><label for="profileName">Profile name</label><input id="profileName" maxlength="120"><p class="muted">Configure the display format and image conversion settings. <span id="formatStatus"></span></p>
     <div id="imageSettings">  <!-- ==================================================
        E-PAPER SETTINGS
        ================================================== -->
@@ -669,7 +669,7 @@
   </div>
 
 </div>
-    <button id="saveProfile" class="primary">Save profile settings</button><p id="settingsStatus" role="status"></p></div>
+    <button id="saveProfile" class="primary">Save profile settings</button> <button id="deleteProfile" class="danger" type="button" hidden>Delete display profile</button><p id="settingsStatus" role="status"></p></div>
   </section>
   <section id="view-schedule" hidden>
   <!-- ==================================================
@@ -855,6 +855,7 @@ function settings() {
 // CONDITIONAL UI
 // ======================================================
 
+let formatLocked=false;
 function updateConditionalUI() {
 
   const m = $("mode").value;
@@ -865,7 +866,7 @@ function updateConditionalUI() {
     $("invert").value = "false";
   }
   for (const id of ["bitOrder","packing","invert","threshold"]) {
-    $(id).disabled = four;
+    $(id).disabled = four || (["bitOrder","packing"].includes(id) && formatLocked);
   }
 
   const allowed = four
@@ -2574,13 +2575,31 @@ $("loginForm").onsubmit=async e=>{e.preventDefault();try{await api("/api/login",
 $("logout").onclick=async()=>{await api("/api/logout","POST",{});location.href="/";};
 function profileLabel(p){return p.name+" ("+p.settings.width+" × "+p.settings.height+" · "+p.settings.displayMode+")";}
 function formSettings(){const s=settings();return {...s,displayMode:s.mode};}
-function unlockFormat(unlock){for(const id of ["width","height","mode","bitOrder","packing","planeOrder"])$(id).disabled=!unlock;if(unlock)updateConditionalUI();}
-function openProfileSettings(create=false){
+function unlockFormat(unlock){formatLocked=!unlock;for(const id of ["width","height","mode","bitOrder","packing","planeOrder"])$(id).disabled=!unlock;updateConditionalUI();}
+let profileSettingsRequest=0;
+async function openProfileSettings(create=false){
+ const request=++profileSettingsRequest;
  creatingProfile=create;$("profileSettingsTitle").textContent=create?"Add display profile":"EPD settings";$("settingsStatus").textContent="";
  $("profileName").value=create?"":selectedProfile?.name||"";
+ $("deleteProfile").hidden=create;$("deleteProfile").disabled=true;
  if(!create&&selectedProfile)applyImageSettings(selectedProfile.settings);
  unlockFormat(create);$("saveProfile").textContent=create?"Create profile":"Save profile settings";
+ $("formatStatus").textContent=create?"":"Checking saved images and public retrieval…";
+ if(create)return;
+ try {
+  const usage=await api(profileUrl("/api/client/profile-usage"));
+  if(request!==profileSettingsRequest)return;
+  const blocked=usage.hasImages||usage.publicFeed;
+  unlockFormat(!blocked);$("deleteProfile").disabled=blocked;
+  $("formatStatus").textContent=blocked?"To change display format or delete this profile, remove its saved images and disable public retrieval. Conversion settings remain editable.":"Display format can be changed. Existing schedule and API URL will be kept.";
+ }catch(e){if(request===profileSettingsRequest)$("formatStatus").textContent="Could not check profile: "+e.message;}
 }
+$("deleteProfile").onclick=async()=>{
+ if(!selectedProfile||!confirm("Permanently delete "+selectedProfile.name+"? Its schedule and gateway activity history will be deleted, and its API URL will stop working."))return;
+ $("deleteProfile").disabled=true;
+ try{await api(profileUrl("/api/client/profiles"),"DELETE",{confirmDelete:true});location.href=location.pathname+"#images";}
+ catch(e){report("settingsStatus",e);$("deleteProfile").disabled=false;}
+};
 $("newProfile").onclick=()=>{location.hash="settings";showClientView("settings",false);openProfileSettings(true);};
 $("saveProfile").onclick=async()=>{
  try{const body={name:$("profileName").value,settings:formSettings()};const r=await api(creatingProfile?"/api/client/profiles":profileUrl("/api/client/profiles"),creatingProfile?"POST":"PATCH",body);
