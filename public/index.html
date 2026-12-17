@@ -14,6 +14,35 @@
 
   <style>
 
+    [hidden] { display:none !important; }
+    input:not([type=range]):not([type=file]) { width:100%; padding:10px 11px; border:1px solid #ccd3df; border-radius:8px; margin-bottom:8px; }
+    .tableScroll {overflow-x:auto;}
+    .slotThumbnail {display:flex;align-items:center;gap:10px;position:relative;min-height:48px;}
+    .slotThumbnail time {font-weight:600;min-width:42px;font-variant-numeric:tabular-nums;}
+    .slotChild .slotThumbnail {margin-left:22px;padding-left:14px;}
+    .slotChild .slotThumbnail::before {content:"";position:absolute;left:0;top:-12px;bottom:-12px;border-left:1px solid #cbd3df;}
+    .slotChild .slotThumbnail::after {content:"";position:absolute;left:0;top:50%;width:12px;border-top:1px solid #cbd3df;}
+    .slotLast .slotThumbnail::before {bottom:50%;}
+    .slotChild td {border-bottom-color:#f0f2f5;}
+    .imageToolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+    .imageToolbar h2 {margin:0;}
+    .imageToolbar .primary {width:auto;}
+    dialog {width:min(760px,calc(100% - 24px));max-height:90vh;border:0;border-radius:14px;padding:22px;color:#172033;overflow:auto;}
+    dialog::backdrop {background:rgba(23,32,51,.55);}
+    dialog .card {box-shadow:none;padding:0;margin:16px 0;}
+    dialog summary {cursor:pointer;font-weight:600;}
+    dialog .row {flex-wrap:wrap;}
+    #savedPreviewCanvas {max-height:65vh;object-fit:contain;}
+
+    .clientNav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+    .clientNav button {background:#edf1f7;color:#172033;font-weight:600;min-height:48px;}
+    .clientNav button[aria-current="page"] {background:#172033;color:#fff;}
+    .clientNav button:focus-visible {outline:3px solid #3877c9;outline-offset:2px;}
+    @media(max-width:720px){.clientNav{grid-template-columns:repeat(2,minmax(0,1fr));}}
+    table {width:100%;border-collapse:collapse;text-align:left;font-size:14px;}
+    th,td {padding:10px 8px;border-bottom:1px solid #ddd;vertical-align:top;}
+    td button {margin:2px;}
+    pre {white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f7;padding:14px;border-radius:8px;}
     * {
       box-sizing: border-box;
     }
@@ -195,54 +224,146 @@
 <body>
 
 <div class="wrap">
-
-  <!-- ==================================================
-       HEADER
-       ================================================== -->
-
+  <div class="card" id="loginCard">
+    <h1>HOLY-X · Gateway Image Scheduler</h1>
+    <p class="muted">Sign in to your account.</p>
+    <form id="loginForm">
+      <label for="loginUser">Username</label><input id="loginUser" autocomplete="username" required>
+      <label for="loginPass">Password</label><input id="loginPass" type="password" autocomplete="current-password" required>
+      <button class="primary" type="submit" style="margin-top:12px">Sign in</button>
+    </form><p id="loginStatus" role="status"></p>
+  </div>
+  <div class="card" id="accountBar" hidden><div class="row"><strong id="accountName"></strong><button id="logout" class="secondary">Sign out</button></div></div>
+  <section id="adminPanel" hidden>
+    <div class="card"><h2>Client administration</h2>
+      <form id="createClient">
+        <label for="clientName">Client name</label><input id="clientName" required maxlength="120">
+        <label for="clientUser">Username</label><input id="clientUser" required pattern="[a-zA-Z0-9._-]{3,64}">
+        <label for="clientPass">Initial password (12+ characters)</label><input id="clientPass" type="password" minlength="12" required autocomplete="new-password">
+        <button class="primary" style="margin-top:12px">Add client</button>
+      </form><p id="adminStatus" role="status"></p>
+      <div class="tableScroll"><table><thead><tr><th>Name</th><th>Username</th><th>Status</th><th>Actions</th></tr></thead><tbody id="clientsTable"></tbody></table></div>
+    </div>
+  </section>
+  <section id="clientPanel" hidden>
+    <div class="card"><label for="profileSelect">Display profile</label><div class="row"><select id="profileSelect"></select><button id="newProfile" class="secondary" type="button">+ Add display profile</button></div><p id="profileStatus" role="status" class="muted"></p></div>
+    <nav class="card clientNav" aria-label="Client navigation">
+      <button type="button" data-view="images" aria-current="page" aria-controls="view-images">Daily images</button>
+      <button type="button" data-view="schedule" aria-controls="view-schedule">Global schedule</button>
+      <button type="button" data-view="activity" aria-controls="view-activity">Gateway activity</button>
+      <button type="button" data-view="settings" aria-controls="view-settings">EPD settings</button>
+    </nav>
+    <section id="view-activity" hidden>
+    <div class="card"><h2>Gateway activity</h2>
+      <div class="row"><button id="refreshActivity" class="secondary">Refresh</button><button id="exportActivity" class="secondary">Download CSV</button></div><p class="muted">Latest 1,000 anonymous requests; no individual device identification. “served” means the server sent a response, not confirmed EPD refresh.</p><p id="activityStatus" role="status"></p>
+      <div class="tableScroll"><table><thead><tr><th>Time (local)</th><th>Source</th><th>Image date</th><th>Image time</th><th>Status</th><th>HTTP</th></tr></thead><tbody id="activityTable"></tbody></table></div>
+    </div>
+    </section>
+    <section id="view-images">
+    <div class="card">
+      <div class="imageToolbar"><h2>Daily images</h2><button id="addImageBtn" type="button" class="primary" disabled>+ Add image</button></div>
+      <p class="muted">Thumbnails and saved image previews show the readable image orientation, without EPD hardware flips.</p>
+      <p id="imageListStatus" role="status" class="muted">Loading images...</p>
+      <div class="tableScroll"><table><thead><tr><th>Date</th><th>Time / thumbnail</th><th>Image</th><th>Action</th></tr></thead><tbody id="savedDateRows"></tbody></table></div>
+    </div>
+    <dialog id="imageViewDialog" aria-labelledby="savedImageHeading">
+      <h2 id="savedImageHeading">Saved image</h2><p id="savedImageInfo" role="status"></p>
+      <canvas id="savedPreviewCanvas" hidden style="max-width:100%;height:auto;border:1px solid #ddd"></canvas>
+      <p><button id="closeImageView" type="button" class="secondary">Close</button></p>
+    </dialog>
+    <dialog id="imageEditor" aria-labelledby="editorTitle">
+      <h2 id="editorTitle">Add image</h2>
+      <label for="imageDate">Image date</label><input id="imageDate" type="date" required>
+      <p class="muted">Choose a date from the calendar or type it in.</p>
+      <label for="imageTime">Scheduled time</label><select id="imageTime" required></select><p id="slotInfo" class="muted" role="status"></p>
+      <label for="imageInput">Choose image</label>
+      <input id="imageInput" type="file" accept="image/*,.bmp,.png,.jpg,.jpeg,.webp">
+      <p id="imageInfo" class="muted">No image selected.</p>
+      <p id="editorFormat" class="muted"></p>
   <div class="card">
+    <h3>Preview</h3>
+    <div style="margin-top:14px">
 
-    <h1>EPD Image Scheduler</h1>
+      <button
+        id="convertBtn"
+        class="secondary"
+      >
+        Convert / Refresh preview
+      </button>
 
-    <p class="muted">
-      Upload a normal image, convert it to an e-paper byte format,
-      Base64-encode it, and publish it with a schedule.
-    </p>
+    </div>
 
-    <div class="warning">
-      Colored EPD controllers differ in how they expect color data.
-      B/W/Red and B/W/Yellow below use generic 1-bit planes;
-      7-color mode uses generic 4-bit palette indexes.
-      Verify against the sample code for your exact panel/controller.
+
+    <canvas id="previewCanvas"></canvas>
+
+    <div style="margin-top:10px">
+
+      <span
+        class="pill"
+        id="bytesPill"
+      >
+        0 bytes
+      </span>
+
+      <span
+        class="pill"
+        id="formatPill"
+      >
+        No format
+      </span>
+
     </div>
 
   </div>
 
   <!-- ==================================================
-       ADMIN
+       SAVE
        ================================================== -->
 
   <div class="card">
 
-    <h2>1. Admin</h2>
+    
 
-    <label>Admin password</label>
-
-    <input
-      id="adminPassword"
-      type="password"
-      placeholder="Enter admin password"
+    <button
+      id="saveBtn"
+      class="primary"
     >
+      Save image
+    </button>
+
+    <button id="cancelImageBtn" type="button" class="secondary" style="margin-top:8px">Cancel</button>
+    <div
+      id="status"
+      class="status"
+    ></div>
 
   </div>
 
+  </dialog>
   <!-- ==================================================
+       API
+       ================================================== -->
+
+  <div class="card">
+
+    <details open><summary>Gateway retrieval API</summary>
+    <p id="feedStatus" class="muted"></p><p>Public read-only feed: anyone with the URL can retrieve the scheduled image. No device token or ID is required. Only enable for content intended for public access.</p>
+    <button id="toggleFeed" type="button" class="secondary" disabled>Enable public retrieval</button>
+    <p><code id="apiUrl" style="overflow-wrap:anywhere"></code></p>
+    <button id="copyFeed" type="button" class="secondary" disabled>Copy API URL</button><p id="feedMessage" role="status"></p>
+    </details>
+
+  </div>
+  </section>
+  <section id="view-settings" hidden>
+    <div class="card"><h2 id="profileSettingsTitle">EPD settings</h2><label for="profileName">Profile name</label><input id="profileName" maxlength="120"><p class="muted">Configure once. Display format is fixed after creation; create a new profile for another resolution or packing.</p>
+    <div id="imageSettings">  <!-- ==================================================
        E-PAPER SETTINGS
        ================================================== -->
 
   <div class="card">
 
-    <h2>2. E-paper settings</h2>
+    <h3>E-paper settings</h3>
 
     <!-- WIDTH / HEIGHT / MODE -->
 
@@ -547,67 +668,18 @@
 
   </div>
 
-  <!-- ==================================================
-       IMAGE
-       ================================================== -->
-
-  <div class="card">
-
-    <h2>3. Image</h2>
-
-    <input
-      id="imageInput"
-      type="file"
-      accept="image/*,.bmp,.png,.jpg,.jpeg,.webp"
-    >
-
-    <div style="margin-top:14px">
-
-      <button
-        id="convertBtn"
-        class="secondary"
-      >
-        Convert / Refresh preview
-      </button>
-
-    </div>
-
-    <p
-      class="muted"
-      id="imageInfo"
-    >
-      No image selected.
-    </p>
-
-    <canvas id="previewCanvas"></canvas>
-
-    <div style="margin-top:10px">
-
-      <span
-        class="pill"
-        id="bytesPill"
-      >
-        0 bytes
-      </span>
-
-      <span
-        class="pill"
-        id="formatPill"
-      >
-        No format
-      </span>
-
-    </div>
-
-  </div>
-
+</div>
+    <button id="saveProfile" class="primary">Save profile settings</button><p id="settingsStatus" role="status"></p></div>
+  </section>
+  <section id="view-schedule" hidden>
   <!-- ==================================================
        SCHEDULE
        ================================================== -->
 
   <div class="card">
 
-    <h2>4. Schedule</h2>
+    <h2>Global daily schedule</h2>
+    <p class="muted">These refresh times apply to this display profile. Save added times separately. Change time and Delete on saved times take effect immediately after confirmation.</p>
 
     <div class="row">
 
@@ -639,43 +711,13 @@
     ></p>
 
     <div id="scheduleList"></div>
+    <button id="saveScheduleBtn" class="primary" disabled>Save global schedule</button>
+    <p id="scheduleStatus" role="status"></p>
 
   </div>
 
-  <!-- ==================================================
-       SAVE
-       ================================================== -->
-
-  <div class="card">
-
-    <h2>5. Save</h2>
-
-    <button
-      id="saveBtn"
-      class="primary"
-    >
-      Convert + Save to API
-    </button>
-
-    <div
-      id="status"
-      class="status"
-    ></div>
-
-  </div>
-
-  <!-- ==================================================
-       API
-       ================================================== -->
-
-  <div class="card">
-
-    <h2>Retrieval API</h2>
-
-    <code id="apiUrl"></code>
-
-  </div>
-
+  </section>
+  </section>
 </div>
 
 <script>
@@ -747,8 +789,7 @@ let convertedPayload = null;
 
 const $ = id => document.getElementById(id);
 
-$("apiUrl").textContent =
-  location.origin + "/api/config";
+
 
 
 // ======================================================
@@ -898,16 +939,12 @@ function renderSchedule() {
     d.textContent = "Delete";
 
     d.onclick = () => {
-
-      schedule =
-        schedule.filter(
-          t => t !== time
-        );
-
-      renderSchedule();
+      if(savedSchedule.includes(time)) return editScheduleSlot(time,"delete");
+      schedule=schedule.filter(t=>t!==time);renderSchedule();
     };
-
-    r.append(s,d);
+    const controls=document.createElement("div");
+    if(savedSchedule.includes(time)) action(controls,"Change time",()=>editScheduleSlot(time,"rename"));
+    controls.append(d);r.append(s,controls);
 
     $("scheduleList").append(r);
   });
@@ -959,7 +996,7 @@ $("generate3MinBtn").onclick = () => {
 
   renderSchedule();
 
-  $("status").textContent =
+  $("scheduleStatus").textContent =
     "Generated 480 times from 00:00 to 23:57.";
 };
 
@@ -978,8 +1015,9 @@ async () => {
     return;
   }
 
-  sourceImage =
-    await fileToImage(f);
+  sourceImage=null;
+  try {const img=await fileToImage(f);if(!$("imageEditor").open||$("imageInput").files[0]!==f)return;sourceImage=img;} catch(e){sourceImage=null;report("status",e);return;}
+  $("previewCanvas").hidden=false;
 
   $("imageInfo").textContent =
     `${f.name} — ` +
@@ -1527,10 +1565,10 @@ function nibbles(idx) {
 // PREVIEW
 // ======================================================
 
-function preview(pix,w,h,mode) {
+function preview(pix,w,h,mode,canvasId="previewCanvas") {
 
   const c =
-    $("previewCanvas");
+    $(canvasId);
 
   c.width = w;
   c.height = h;
@@ -2093,28 +2131,24 @@ $("convertBtn").onclick =
 $("saveBtn").onclick =
 async () => {
 
-  const password =
-    $("adminPassword").value;
-
-  if (!password) {
-
-    $("status").textContent =
-      "Enter the admin password.";
-
-    return;
+  if (!dateReady || savingDate) return;
+  const selectedDate=$("imageDate").value, selectedTime=$("imageTime").value;
+  if(!selectedTime||!savedSchedule.includes(selectedTime)){$("status").textContent="Choose an available saved schedule time.";return;}
+  if(!replaceMode && savedRows.some(r=>r.image_date===selectedDate&&r.image_time===selectedTime)){$("status").textContent="An image already exists for this date and time. Use Change image.";return;}
+  if (!selectedDate) { $("status").textContent="Choose a date."; return; }
+  if (!sourceImage) { $("status").textContent="Choose a new image first."; return; }
+  const replacing=replaceMode;
+  if(replacing && (selectedDate!==editingDate||selectedTime!==editingTime)){$("status").textContent="The date and time cannot be changed when replacing an image.";return;}
+  const payload = await convertImage();
+  if (!payload && !savedConfig.image && !savedConfig.blackPlane) {
+    $("status").textContent="Choose an image first."; return;
   }
-
-  const payload =
-    await convertImage();
-
-  if (!payload) {
-    return;
-  }
+  if (sourceImage && !payload) return;
 
   const s =
     settings();
 
-  const config = {
+  let config = {
 
     width:
       s.width,
@@ -2157,12 +2191,10 @@ async () => {
     planeOrder:
       s.planeOrder,
 
-    ...payload,
-
-    schedule:
-      schedule
+    ...payload
   };
 
+  savingDate=true; $("saveBtn").disabled=true; $("cancelImageBtn").disabled=true; $("saveScheduleBtn").disabled=true;
   $("status").textContent =
     "Saving...";
 
@@ -2170,24 +2202,21 @@ async () => {
 
     const r =
       await fetch(
-        "/api/save",
+        profileUrl(replacing?"/api/client/image":"/api/save"),
         {
 
           method:
-            "POST",
+            replacing?"PATCH":"POST",
 
           headers: {
 
             "Content-Type":
-              "application/json",
-
-            "x-admin-password":
-              password
+              "application/json"
           },
 
           body:
             JSON.stringify({
-              config
+              config, date: selectedDate, time:selectedTime
             })
         }
       );
@@ -2205,13 +2234,14 @@ async () => {
 
     $("status").textContent =
       "Saved successfully.";
+    $("imageEditor").close(); try{await loadDates(); $("imageListStatus").textContent="Image saved for "+selectedDate+" at "+selectedTime+".";}catch(e){$("imageListStatus").textContent="Image saved, but the list could not refresh. Reload the page.";}
   }
 
   catch(e) {
 
     $("status").textContent =
       e.message;
-  }
+  } finally {savingDate=false; $("saveBtn").disabled=!dateReady; $("cancelImageBtn").disabled=false; $("saveScheduleBtn").disabled=!scheduleReady;}
 };
 
 
@@ -2219,25 +2249,7 @@ async () => {
 // LOAD EXISTING CONFIG
 // ======================================================
 
-async function loadExisting() {
-
-  try {
-
-    const r =
-      await fetch(
-        "/api/config"
-      );
-
-    if (!r.ok) {
-
-      renderSchedule();
-
-      return;
-    }
-
-    const c =
-      await r.json();
-
+function applyImageSettings(c) {
     if (
       Number.isInteger(c.width)
     ) {
@@ -2351,34 +2363,283 @@ async function loadExisting() {
         c.planeOrder;
     }
 
-    if (
-      Array.isArray(
-        c.schedule
-      )
-    ) {
-
-      schedule =
-        c.schedule;
-    }
-
-    updateConditionalUI();
-
-    renderSchedule();
-  }
-
-  catch(e) {
-
-    renderSchedule();
-  }
+    updateConditionalUI(); refreshEditorFormat();
 }
-
 
 // ======================================================
 // START
 // ======================================================
+// START
+// ======================================================
 
+let savedConfig={};
+let replaceMode=false, scheduleReady=false, editingDate="", savedRows=[];
+let dateReady=false;
+let savingDate=false;
 updateConditionalUI();
-loadExisting();
+// Undo the hardware flips recorded when this particular image was converted.
+function savedPreviewFlip(c) {
+  return {horizontal:c.flipHorizontal===true,vertical:c.flipVertical===true};
+}
+function showSavedPreview(c,canvasId="previewCanvas",maxSize=0) {
+  try {
+    const n=c.width*c.height, pix=[], a=Uint8Array.from(atob(c.image||c.blackPlane),v=>v.charCodeAt(0)), b=c.accentPlane?Uint8Array.from(atob(c.accentPlane),v=>v.charCodeAt(0)):null;
+    const bit=(arr,i)=>(arr[i>>3]>>(c.bitOrder==="LSB"?i%8:7-i%8))&1;
+    const scale=maxSize?Math.min(1,maxSize/Math.max(c.width,c.height)):1;
+    const w=Math.max(1,Math.round(c.width*scale)), h=Math.max(1,Math.round(c.height*scale));
+    const flip=savedPreviewFlip(c);
+    for(let j=0;j<w*h;j++){
+      let x=Math.min(c.width-1,Math.floor((j%w)*c.width/w));
+      let y=Math.min(c.height-1,Math.floor(Math.floor(j/w)*c.height/h));
+      if(flip.horizontal)x=c.width-1-x;
+      if(flip.vertical)y=c.height-1-y;
+      const i=y*c.width+x;
+      const k=c.packing==="vertical"?(i%c.width)*c.height+Math.floor(i/c.width):i;
+      if(c.displayMode==="BWRY") pix.push(BWRY_COLORS[(a[i>>2]>>(6-2*(i%4)))&3]);
+      else if(c.displayMode==="7COLOR") pix.push((a[i>>1]>>(i%2?0:4))&15);
+      else if(c.displayMode==="BW") pix.push(bit(a,k)?[255,255,255]:[0,0,0]);
+      else pix.push(bit(b,k)?(c.displayMode==="BWR"?[220,0,0]:[255,220,0]):bit(a,k)?[0,0,0]:[255,255,255]);
+    }
+    preview(pix,w,h,c.displayMode,canvasId);
+    return true;
+  }catch(e){ return false; }
+}
+function refreshEditorFormat(){
+  const s=settings();$("editorFormat").textContent="Display: "+s.width+" × "+s.height+" · "+s.mode;
+}
+function localDate(){const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10);}
+let savedSchedule=[],editingTime="";
+function populateSlots(){
+ const date=$("imageDate").value, select=$("imageTime"),prev=select.value;
+ select.replaceChildren();
+ const used=new Set(savedRows.filter(r=>r.image_date===date).map(r=>r.image_time));
+ const available=replaceMode?[editingTime]:savedSchedule.filter(t=>!used.has(t));
+ if(!available.length)select.add(new Option(savedSchedule.length?"All times already assigned":"Save a global schedule first",""));
+ else for(const t of available)select.add(new Option(t,t));
+ if(available.includes(prev))select.value=prev;
+ select.disabled=replaceMode||!available.length;
+ $("slotInfo").textContent=replaceMode?"Replacing the image for this exact date and time.":available.length?available.length+" available time(s) for this date.":savedSchedule.length?"Choose another date or change an existing image.":"Configure the Global schedule tab first.";
+ $("saveBtn").disabled=!dateReady||!available.length||savingDate;
+}
+$("imageDate").onchange=populateSlots;
+async function openImageEditor(date="",time=""){
+  if(savingDate)return;
+  replaceMode=!!time;editingDate=date;editingTime=time;dateReady=false;savedConfig={};sourceImage=null;convertedPayload=null;
+  $("imageDate").value=date||localDate();$("imageDate").disabled=replaceMode;
+  $("imageInput").value="";$("imageInput").disabled=true;$("saveBtn").disabled=true;
+  $("editorTitle").textContent=replaceMode?"Change image":"Add image";
+  $("saveBtn").textContent=replaceMode?"Save replacement":"Save image";
+  $("imageInfo").textContent="Choose an image file.";
+  $("status").textContent="";
+  $("previewCanvas").width=1;$("previewCanvas").height=1;$("previewCanvas").hidden=true;
+  $("bytesPill").textContent="0 bytes";$("formatPill").textContent="No format";
+  refreshEditorFormat();$("imageEditor").showModal();
+  try{
+    if(!selectedProfile)throw Error("Select a display profile first.");
+    applyImageSettings(selectedProfile.settings);
+    dateReady=true;$("imageInput").disabled=false;populateSlots();
+  }catch(e){report("status",e);}
+}
+async function viewImage(date,time){
+  $("savedImageHeading").textContent="Image for "+date+" at "+time;$("savedImageInfo").textContent="Loading...";
+  $("savedPreviewCanvas").hidden=true;$("imageViewDialog").showModal();
+  try{const c=await api("/api/client/config?date="+encodeURIComponent(date)+"&time="+encodeURIComponent(time));
+    if(!$("imageViewDialog").open)return;
+    if(!c.image&&!c.blackPlane)throw Error("Image no longer exists.");
+    const flip=savedPreviewFlip(c);
+    $("savedImageInfo").textContent=c.width+" × "+c.height+" · "+c.displayMode+(flip.horizontal||flip.vertical?" · Readable preview (hardware flips removed)":"");
+    if(!showSavedPreview(c,"savedPreviewCanvas"))throw Error("Preview unavailable");
+    $("savedPreviewCanvas").hidden=false;
+  }catch(e){report("savedImageInfo",e);}
+}
+$("addImageBtn").onclick=()=>openImageEditor();
+$("cancelImageBtn").onclick=()=>{if(!savingDate)$("imageEditor").close();};
+$("imageEditor").addEventListener("cancel",e=>{if(savingDate)e.preventDefault();});
+$("closeImageView").onclick=()=>$("imageViewDialog").close();
+$("imageSettings").addEventListener("change",refreshEditorFormat);
+$("imageEditor").addEventListener("close",()=>{sourceImage=null;convertedPayload=null;dateReady=false;});
+function timeDialog(title,message,options,handler,statusId){
+ const dialog=document.createElement("dialog"), heading=document.createElement("h2"), info=document.createElement("p"), select=document.createElement("select"), input=document.createElement("input"), status=document.createElement("p"), buttons=document.createElement("div"), ok=document.createElement("button"), cancel=document.createElement("button");
+ heading.textContent=title;info.textContent=message;input.type="time";input.required=true;
+ for(const o of options)select.add(new Option(o.label,o.value));
+ const update=()=>{input.hidden=select.value!=="rename";ok.textContent=select.value==="delete"?"Delete permanently":"Confirm";ok.className=select.value==="delete"?"danger":"primary";};
+ select.onchange=update;cancel.textContent="Cancel";cancel.className="secondary";cancel.onclick=()=>dialog.close();
+ ok.onclick=async()=>{const choice=select.value;if(choice==="rename"&&!input.value){status.textContent="Enter a new time.";return;}
+ if(choice==="delete"&&!confirm("Permanently delete these associated images and remove the scheduled time?"))return;
+ ok.disabled=cancel.disabled=select.disabled=input.disabled=true;status.textContent="Saving...";
+ try{await handler(choice,input.value);dialog.close();}catch(e){status.textContent=e.message;ok.disabled=cancel.disabled=select.disabled=input.disabled=false;}};
+ dialog.addEventListener("cancel",e=>{if(ok.disabled)e.preventDefault();});dialog.addEventListener("close",()=>dialog.remove());
+ buttons.append(ok,cancel);dialog.append(heading,info,select,input,status,buttons);document.body.append(dialog);update();dialog.showModal();
+}
+async function changeImageTime(r){
+ try{
+ const schedule=(await api("/api/client/schedule")).schedule;
+ const rows=await api("/api/client/dates");
+ const available=schedule.filter(t=>!rows.some(x=>x.image_date===r.image_date&&x.image_time===t));
+ if(!available.length)throw Error("No free scheduled time for this date. Add a time in Global schedule first.");
+ timeDialog("Change image time",r.image_date+" · "+r.image_time,available.map(t=>({label:t,value:t})),async t=>{
+ await api("/api/client/image-time","PATCH",{date:r.image_date,time:r.image_time,newTime:t});await loadDates();
+ });
+ }catch(e){report("imageListStatus",e);}
+}
+async function editScheduleSlot(time,mode){
+ try{
+ if(JSON.stringify([...schedule].sort())!==JSON.stringify([...savedSchedule].sort()))throw Error("Save your pending schedule changes first.");
+ const r=await api("/api/client/schedule-slot","POST",{time,action:"inspect"});
+ const options=mode==="rename"?[{label:"Move all associated images to a new time",value:"rename"}]:[];
+ if(mode==="delete"){
+ for(const t of r.schedule.filter(t=>t!==time))options.push({label:"Move all images to "+t,value:t});
+ if(r.schedule.length>1)options.push({label:"Delete time and its "+r.count+" associated image(s)",value:"delete"});
+ }
+ if(!options.length)throw Error("Keep at least one scheduled time. Use Change time instead.");
+ timeDialog(mode==="rename"?"Change scheduled time":"Remove scheduled time",time+" has "+r.count+" associated image(s). Changes apply to every date in this display profile.",options,async(choice,newTime)=>{
+ const action=["rename","delete"].includes(choice)?choice:"move";
+ await api("/api/client/schedule-slot","POST",{time,action,newTime:action==="rename"?newTime:action==="move"?choice:null,expectedCount:r.count,confirmDelete:action==="delete"});
+ await loadGlobalSchedule();await loadDates();$("scheduleStatus").textContent="Schedule updated.";
+ });
+ }catch(e){report("scheduleStatus",e);}
+}
+async function loadGlobalSchedule(){
+  const r=await api("/api/client/schedule");schedule=r.schedule;savedSchedule=[...schedule];renderSchedule();
+  scheduleReady=true;$("saveScheduleBtn").disabled=false;
+}
+$("saveScheduleBtn").onclick=async()=>{
+  if(!scheduleReady||savingDate)return;
+  $("saveScheduleBtn").disabled=true;
+  try{
+    const r=await api("/api/client/schedule","PATCH",{schedule:[...schedule]});
+    schedule=r.schedule;savedSchedule=[...schedule];renderSchedule();$("scheduleStatus").textContent="Global daily schedule saved.";
+  }catch(e){report("scheduleStatus",e);}
+  finally{$("saveScheduleBtn").disabled=false;}
+};
+let profiles=[],selectedProfile=null,creatingProfile=false;
+const profilePaths=new Set(["/api/client/dates","/api/client/config","/api/client/schedule","/api/client/image","/api/client/image-time","/api/client/schedule-slot","/api/client/public-feed","/api/client/activity","/api/save","/api/debug"]);
+function profileUrl(url){return url+(url.includes("?")?"&":"?")+"profile="+encodeURIComponent(selectedProfile.id);}
+async function api(url,method="GET",body){
+  if(profilePaths.has(url.split("?")[0]))url=profileUrl(url);
+  const r=await fetch(url,{method,headers:body?{"Content-Type":"application/json"}:{},...(body?{body:JSON.stringify(body)}:{})});
+  const j=await r.json();if(!r.ok)throw Error(j.error||"Request failed");return j;
+}
+function report(id,e){$(id).textContent=e.message||String(e);}
+function cell(row,value){const td=document.createElement("td");td.textContent=value??"—";row.append(td);return td;}
+function action(td,label,fn){const b=document.createElement("button");b.className="secondary";b.textContent=label;b.onclick=fn;td.append(b);}
+async function loadClients(){
+  const rows=await api("/api/admin/clients");$("clientsTable").replaceChildren();
+  for(const c of rows){const row=document.createElement("tr");cell(row,c.name);cell(row,c.username);cell(row,c.active?"Active":"Disabled");const td=cell(row,"");
+    action(td,c.active?"Disable":"Enable",async()=>{try{await api("/api/admin/clients/"+c.id,"PATCH",{active:!c.active});await loadClients();}catch(e){report("adminStatus",e);}});
+    action(td,"Reset password",async()=>{const password=prompt("New password (12+ characters)");if(!password)return;try{await api("/api/admin/clients/"+c.id,"PATCH",{password});$("adminStatus").textContent="Password reset."; }catch(e){report("adminStatus",e);}});
+    $("clientsTable").append(row);}
+}
+$("createClient").onsubmit=async e=>{e.preventDefault();try{await api("/api/admin/clients","POST",{name:$("clientName").value,username:$("clientUser").value,password:$("clientPass").value});e.target.reset();$("adminStatus").textContent="Client created.";await loadClients();}catch(e){report("adminStatus",e);}};
+let activity=[];
+async function loadActivity(){activity=await api("/api/client/activity");$("activityTable").replaceChildren();for(const a of activity){const row=document.createElement("tr");cell(row,new Date(a.requested_at).toLocaleString());cell(row,a.device_id);cell(row,a.image_date);cell(row,a.image_time);cell(row,a.status);cell(row,a.http_status);$("activityTable").append(row);} $("activityStatus").textContent=activity.length+" requests";}
+$("refreshActivity").onclick=()=>loadActivity().catch(e=>report("activityStatus",e));
+$("exportActivity").onclick=()=>{const fields=["requested_at","device_id","image_date","image_time","status","http_status"];const escape=v=>'"'+String(v??"").replaceAll('"','""')+'"';const csv=[fields.join(","),...activity.map(a=>fields.map(k=>escape(a[k])).join(","))].join("\r\n");const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));const a=document.createElement("a");a.href=url;a.download="gateway-activity.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+let thumbObserver=null;
+async function loadThumbnail(canvas){
+  const date=canvas.dataset.date,time=canvas.dataset.time;
+  try{
+    const c=await api("/api/client/config?date="+encodeURIComponent(date)+"&time="+encodeURIComponent(time));
+    if(!canvas.isConnected)return;
+    if(!showSavedPreview(c,canvas.id,100))throw Error("Preview unavailable");
+    const flip=savedPreviewFlip(c);
+    canvas.title="Image for "+date+" at "+time+(flip.horizontal||flip.vertical?" · Readable preview (hardware flips removed)":" · Saved converted image");
+  }catch(e){if(canvas.isConnected){canvas.replaceWith(document.createTextNode("Preview unavailable"));}}
+}
+async function loadDates(){
+  const rows=await api("/api/client/dates");rows.sort((a,b)=>b.image_date.localeCompare(a.image_date)||a.image_time.localeCompare(b.image_time));savedRows=rows; $("addImageBtn").disabled=false; $("imageListStatus").textContent=rows.length?rows.length+" saved image"+(rows.length===1?"":"s"):"No saved images. Click Add image to begin.";
+  if(thumbObserver)thumbObserver.disconnect();
+  thumbObserver=typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){thumbObserver.unobserve(e.target);loadThumbnail(e.target);}}):null;
+  $("savedDateRows").replaceChildren();
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i],child=i>0&&rows[i-1].image_date===r.image_date,last=i===rows.length-1||rows[i+1].image_date!==r.image_date;
+    const row=document.createElement("tr");if(child)row.className="slotChild"+(last?" slotLast":"");
+    const dateCell=cell(row,child?"":r.image_date);
+    if(!child){const add=document.createElement("button");add.type="button";add.className="secondary";add.textContent="+ Add time image";add.style.display="block";add.style.marginTop="6px";add.onclick=()=>openImageEditor(r.image_date);dateCell.append(add);}
+
+    const thumbCell=cell(row,""), thumb=document.createElement("canvas");
+    thumb.id="thumb-"+r.image_date+"-"+r.image_time.replace(":","");thumb.dataset.date=r.image_date;thumb.dataset.time=r.image_time;thumb.width=100;thumb.height=60;
+    thumb.style.cssText="max-width:100px;max-height:100px;width:auto;height:auto;border:1px solid #ddd;display:block";
+    thumb.setAttribute("aria-label","Image thumbnail for "+r.image_date+" at "+r.image_time);
+    const branch=document.createElement("div");branch.className="slotThumbnail";const time=document.createElement("time");time.textContent=r.image_time;branch.append(thumb,time);thumbCell.append(branch);
+    cell(row,[r.width&&r.height?r.width+" × "+r.height:"Saved image",r.displayMode].filter(Boolean).join(" · "));
+    const td=cell(row,"");action(td,"View",()=>viewImage(r.image_date,r.image_time));
+    action(td,"Change image",()=>openImageEditor(r.image_date,r.image_time));
+    action(td,"Change time",()=>changeImageTime(r));
+    action(td,"Delete image",async()=>{if(!confirm("Delete the saved image for "+r.image_date+" at "+r.image_time+"?"))return;try{await api("/api/client/image?date="+encodeURIComponent(r.image_date)+"&time="+encodeURIComponent(r.image_time),"DELETE");await loadDates();}catch(e){report("imageListStatus",e);}});
+    $("savedDateRows").append(row);if(thumbObserver)thumbObserver.observe(thumb);else loadThumbnail(thumb);
+  }
+}
+$("loginForm").onsubmit=async e=>{e.preventDefault();try{await api("/api/login","POST",{username:$("loginUser").value,password:$("loginPass").value});location.reload();}catch(e){report("loginStatus",e);}};
+$("logout").onclick=async()=>{await api("/api/logout","POST",{});location.href="/";};
+function profileLabel(p){return p.name+" ("+p.settings.width+" × "+p.settings.height+" · "+p.settings.displayMode+")";}
+function formSettings(){const s=settings();return {...s,displayMode:s.mode};}
+function unlockFormat(unlock){for(const id of ["width","height","mode","bitOrder","packing","planeOrder"])$(id).disabled=!unlock;if(unlock)updateConditionalUI();}
+function openProfileSettings(create=false){
+ creatingProfile=create;$("profileSettingsTitle").textContent=create?"Add display profile":"EPD settings";$("settingsStatus").textContent="";
+ $("profileName").value=create?"":selectedProfile?.name||"";
+ if(!create&&selectedProfile)applyImageSettings(selectedProfile.settings);
+ unlockFormat(create);$("saveProfile").textContent=create?"Create profile":"Save profile settings";
+}
+$("newProfile").onclick=()=>{location.hash="settings";showClientView("settings",false);openProfileSettings(true);};
+$("saveProfile").onclick=async()=>{
+ try{const body={name:$("profileName").value,settings:formSettings()};const r=await api(creatingProfile?"/api/client/profiles":profileUrl("/api/client/profiles"),creatingProfile?"POST":"PATCH",body);
+ if(creatingProfile)location.href=location.pathname+"?profile="+encodeURIComponent(r.id)+"#settings";else location.reload();}catch(e){report("settingsStatus",e);}
+};
+$("profileSelect").onchange=()=>{if($("profileSelect").value)location.href=location.pathname+"?profile="+encodeURIComponent($("profileSelect").value)+(location.hash||"#images");};
+async function loadProfiles(){
+ profiles=await api("/api/client/profiles");const requested=new URLSearchParams(location.search).get("profile");
+ selectedProfile=profiles.find(p=>p.id===requested)||profiles[0]||null;$("profileSelect").replaceChildren();
+ if(!selectedProfile)$("profileSelect").add(new Option("No profiles yet",""));
+ for(const p of profiles)$("profileSelect").add(new Option(profileLabel(p),p.id));
+ if(selectedProfile){$("profileSelect").value=selectedProfile.id;applyImageSettings(selectedProfile.settings);} renderFeed();
+ $("profileStatus").textContent=selectedProfile?"All profile tabs show "+selectedProfile.name+".":"Create a display profile to begin.";
+}
+function renderFeed(){
+  const p=selectedProfile,compatible=p?.settings.width===184&&p?.settings.height===88&&p?.settings.displayMode==="BW";
+  const enabled=compatible&&p.public_feed===true;
+  $("feedStatus").textContent=!compatible?"Current Android gateway requires 184 × 88 BW; use the original display's packing and bit order.":enabled?"Public retrieval enabled for this profile.":"Public retrieval disabled for this profile.";
+  $("toggleFeed").disabled=!compatible;
+  $("toggleFeed").textContent=enabled?"Disable public retrieval":"Enable public retrieval";
+  $("apiUrl").textContent=enabled?location.origin+"/api/config?profile="+encodeURIComponent(p.id):"";
+  $("copyFeed").disabled=!enabled;
+}
+$("toggleFeed").onclick=async()=>{
+ try{
+  const enabled=!selectedProfile.public_feed;
+  if(enabled&&!confirm("Anyone with this URL can read the scheduled images. Enable public retrieval?"))return;
+  const r=await api("/api/client/public-feed","PATCH",{enabled});
+  selectedProfile.public_feed=r.enabled;renderFeed();$("feedMessage").textContent="Saved.";
+ }catch(e){report("feedMessage",e);}
+};
+$("copyFeed").onclick=async()=>{const url=$("apiUrl").textContent;try{await navigator.clipboard.writeText(url);$("feedMessage").textContent="API URL copied.";}catch{$("feedMessage").textContent="Select and copy the URL manually."; }};
+const clientViews=["images","schedule","activity","settings"];
+let clientViewReady=false;
+function showClientView(view,refresh=true){
+  if(!clientViews.includes(view))view="images";
+  if(!selectedProfile&&view!=="settings")view="settings";
+  for(const name of clientViews){
+    $("view-"+name).hidden=name!==view;
+    const button=document.querySelector('[data-view="'+name+'"]');
+    if(name===view)button.setAttribute("aria-current","page");else button.removeAttribute("aria-current");
+  }
+  if(view==="settings"&&!creatingProfile)openProfileSettings(!selectedProfile);
+  if(refresh&&view==="activity")loadActivity().catch(e=>report("activityStatus",e));
+}
+document.querySelectorAll(".clientNav button").forEach(button=>button.onclick=()=>{
+  const view=button.dataset.view;if(view!=="settings")creatingProfile=false;
+  if(location.hash==="#"+view)showClientView(view);
+  else location.hash=view;
+});
+window.addEventListener("hashchange",()=>{if(clientViewReady)showClientView(location.hash.slice(1));});
+async function boot(){let me;try{me=await api("/api/me");}catch{return;}
+  $("loginCard").hidden=true;$("accountBar").hidden=false;$("accountName").textContent=me.name;
+  if(me.role==="admin"){$("adminPanel").hidden=false;await loadClients();return;}
+  $("clientPanel").hidden=false;await loadProfiles();clientViewReady=true;showClientView(location.hash.slice(1),false);
+  if(!selectedProfile)return;
+  await Promise.allSettled([loadGlobalSchedule().catch(e=>report("scheduleStatus",e)),loadDates().catch(e=>report("imageListStatus",e)),...(location.hash==="#activity"?[loadActivity().catch(e=>report("activityStatus",e))]:[])]);
+}
+boot().catch(e=>{report("profileStatus",e);report("adminStatus",e);});
 
 </script>
 
