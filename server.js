@@ -153,13 +153,28 @@ app.post("/api/client/profiles",client,route(async(req,res)=>{
  const {data,error}=await db.from("scheduler_profiles").insert({client_id:req.client.id,name,settings,global_schedule:[]}).select("*").maybeSingle();
  if(error?.code==="23505")return fail(res,409,"Profile name already exists");if(error)throw error;res.status(201).json(data);
 }));
+async function profileUsage(req){
+ const rows=await result(db.from("scheduler_daily").select("image_date").eq("client_id",req.client.id).eq("profile_id",req.profile.id).limit(1));
+ return {hasImages:rows.length>0,publicFeed:!!req.profile.public_feed};
+}
+app.get("/api/client/profile-usage",client,profile,route(async(req,res)=>{
+ res.json(await profileUsage(req));
+}));
 app.patch("/api/client/profiles",client,profile,route(async(req,res)=>{
  const settings=cleanSettings(req.body?.settings),name=String(req.body?.name||req.profile.name).trim();
  if(!settings||!name||name.length>120)return fail(res,400,"Invalid settings");
  const old=cleanSettings(req.profile.settings);
- if(!old||hardwareFields.some(k=>settings[k]!==old[k]))return fail(res,409,"Create a new profile for a different display format");
+ if(!old)return fail(res,409,"Current profile settings are invalid");
  const {error}=await db.from("scheduler_profiles").update({name,settings}).eq("client_id",req.client.id).eq("id",req.profile.id);
- if(error?.code==="23505")return fail(res,409,"Profile name already exists");if(error)throw error;res.json({ok:true});
+ if(error?.code==="23505")return fail(res,409,"Profile name already exists");
+ if(error?.code==="23514")return fail(res,409,"Delete saved images and disable public retrieval before changing the display format.");
+ if(error)throw error;res.json({ok:true});
+}));
+app.delete("/api/client/profiles",client,profile,route(async(req,res)=>{
+ if(req.body?.confirmDelete!==true)return fail(res,400,"Confirm profile deletion");
+ const {error}=await db.rpc("scheduler_delete_empty_profile",{p_client:req.client.id,p_profile:req.profile.id});
+ if(error?.code==="23514"||error?.code==="23503")return fail(res,409,"Delete saved images and disable public retrieval before deleting the profile.");
+ if(error)throw error;res.json({ok:true});
 }));
 function sameFormat(c,p){const a=cleanSettings(c),b=cleanSettings(p.settings);return a&&b&&profileFields.every(k=>a[k]===b[k]);}
 
